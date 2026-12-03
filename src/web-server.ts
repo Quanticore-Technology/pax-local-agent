@@ -15,6 +15,7 @@ import { AddressInfo } from 'net';
 import { AgentConfig, defaultConfigPath, writeConfig } from './config';
 import { getLogger } from './logger';
 import { CONFIG_UI_HTML } from './web-ui-html';
+import { findCashDrawer, sendCashDrawerPulse } from './cash-drawer';
 
 const logger = getLogger();
 
@@ -84,6 +85,29 @@ async function handle(req: IncomingMessage, res: ServerResponse, version: string
     if (req.method === 'POST' && url === '/api/config') {
       return handleSaveConfig(req, res, state);
     }
+    if (req.method === 'POST' && url === '/api/cash-drawer') {
+      const config = state.config;
+      if (!config || process.platform !== 'win32') {
+        return sendJson(res, 409, { error: 'Pair the Windows agent first' });
+      }
+      const body = await readBody(req, 1024);
+      let port: unknown;
+      try {
+        port = JSON.parse(body)?.port;
+      } catch {
+        return sendJson(res, 400, { error: 'Invalid JSON' });
+      }
+      if (typeof port !== 'string') return sendJson(res, 400, { error: 'Enter the USB COM port' });
+      const drawer = port ? await findCashDrawer(port.trim().toUpperCase()) : undefined;
+      if (state.config !== config) return sendJson(res, 409, { error: 'Agent pairing changed' });
+      writeConfig({ ...config, cash_drawer: drawer });
+      config.cash_drawer = drawer;
+      return sendJson(res, 200, { port: drawer?.port ?? '' });
+    }
+    if (req.method === 'POST' && url === '/api/cash-drawer/test') {
+      await sendCashDrawerPulse(state.config?.cash_drawer, Date.now() + 10_000);
+      return sendJson(res, 200, { sent: true });
+    }
     if (req.method === 'POST' && url === '/api/forget-pairing') {
       // User asks to disconnect this agent and pair a new one. The orchestrator
       // wipes config and starts the pairing client; the next /health snapshot
@@ -131,6 +155,8 @@ function sanitizedConfig(c: AgentConfig | null): object {
     has_token: !!c.token,
     token_preview: c.token ? `${c.token.slice(0, 6)}••••${c.token.slice(-4)}` : null,
     devices: c.devices,
+    cash_drawer_supported: process.platform === 'win32',
+    cash_drawer_port: c.cash_drawer?.port ?? '',
   };
 }
 
@@ -162,6 +188,8 @@ async function handleSaveConfig(req: IncomingMessage, res: ServerResponse, state
     agent_id: payload.agent_id ?? '',
     devices: payload.devices ?? [],
     health_port: state.config?.health_port,
+    cash_drawer: keepsServer && payload.office_id === state.config?.office_id &&
+      payload.agent_id === state.config?.agent_id ? state.config?.cash_drawer : undefined,
   };
 
   try {

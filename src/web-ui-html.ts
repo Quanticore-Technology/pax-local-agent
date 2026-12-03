@@ -124,6 +124,18 @@ export const CONFIG_UI_HTML = `<!doctype html>
     </div>
   </div>
 
+  <div class="card form-card" id="drawer-card" hidden>
+    <h2 style="font-size:15px; margin:0 0 4px;">Cash drawer</h2>
+    <p class="muted">Connect the Acode AT10U3-00102-00000 trigger. Enter its USB COM port from Windows Device Manager. Clear the field and save to disconnect it.</p>
+    <label for="drawer-port">USB COM port</label>
+    <input id="drawer-port" type="text" placeholder="COM3" maxlength="6" autocomplete="off">
+    <div class="actions" style="margin-top:8px;">
+      <button class="secondary" id="drawer-save">Save drawer</button>
+      <button class="secondary" id="drawer-test" disabled>Test drawer</button>
+    </div>
+    <p class="muted" id="drawer-status" role="status"></p>
+  </div>
+
   <div class="actions form-card">
     <button class="primary" id="save">Save &amp; Reconnect</button>
     <button class="secondary" id="refresh">Refresh status</button>
@@ -197,6 +209,8 @@ async function fetchConfig() {
     const d = (c.devices && c.devices[0]) || {};
     $('device_ip').value = d.ip || '';
     $('device_port').value = d.port || 10009;
+    $('drawer-card').hidden = !c.cash_drawer_supported;
+    setDrawerPort(c.cash_drawer_port);
   } catch (e) {}
 }
 
@@ -214,6 +228,43 @@ $('show-token').addEventListener('click', () => {
 });
 
 $('refresh').addEventListener('click', fetchStatus);
+
+let savedDrawerPort = '';
+function setDrawerPort(port) {
+  savedDrawerPort = port || '';
+  $('drawer-port').value = savedDrawerPort;
+  $('drawer-test').disabled = !savedDrawerPort;
+  $('drawer-status').textContent = port ? 'Configured on ' + port : 'Drawer disabled';
+}
+
+async function drawerAction(test) {
+  const save = $('drawer-save');
+  const button = $('drawer-test');
+  save.disabled = button.disabled = true;
+  $('drawer-status').textContent = test ? 'Sending test command…' : 'Checking USB port…';
+  try {
+    const response = await fetch('/api/cash-drawer' + (test ? '/test' : ''), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ port: $('drawer-port').value.trim() }),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error);
+    if (test) $('drawer-status').textContent = 'Open command sent. Check that the drawer opened.';
+    else setDrawerPort(result.port);
+  } catch (error) {
+    $('drawer-status').textContent = error.message || 'Could not reach drawer';
+  } finally {
+    save.disabled = false;
+    button.disabled = !savedDrawerPort || $('drawer-port').value.trim().toUpperCase() !== savedDrawerPort;
+  }
+}
+$('drawer-save').addEventListener('click', () => drawerAction(false));
+$('drawer-test').addEventListener('click', () => drawerAction(true));
+$('drawer-port').addEventListener('input', () => {
+  $('drawer-test').disabled = $('drawer-save').disabled || !savedDrawerPort ||
+    $('drawer-port').value.trim().toUpperCase() !== savedDrawerPort;
+});
 
 $('repair').addEventListener('click', async () => {
   if (!confirm('Disconnect this agent and pair a new one?\\n\\nYou will see a new pairing code to enter in the cloud dashboard.')) return;
