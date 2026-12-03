@@ -38,10 +38,20 @@ Build the installer locally: `pnpm installer:macos`. See
 [`installer/macos/README.md`](installer/macos/README.md) for full build / sign /
 distribute notes.
 
-## Install (Windows, prod) — TODO
+## Install on Windows
 
-Same UX target as macOS but via Inno Setup + node-windows service. Pending
-implementation.
+Download the Windows installer from **Settings → Payment Device → PAX Agent**.
+After installation, **Open Agent** opens the local setup page. Use the pairing
+code in the dashboard if this is a new installation.
+
+### Cash drawer
+
+Use agent 0.7.0 or later and an Acode AT10U3-00102-00000 dedicated USB trigger.
+Confirm the drawer voltage and pinout before connecting. In Windows Device
+Manager, find the trigger's USB COM port under **Ports (COM & LPT)**. In
+**Open Agent → Cash drawer**, save the COM port and select **Test drawer**.
+After confirming the drawer opens, enable automatic opening in the
+dashboard's **PAX Agent** settings on that same register.
 
 ## Install (dev / macOS)
 

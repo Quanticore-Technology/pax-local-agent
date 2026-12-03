@@ -32,6 +32,11 @@ export interface DeviceEntry {
 /** ECR Comm Settings ships with Secondary Port = 10010. */
 export const DEFAULT_SECONDARY_PORT = 10010;
 
+export interface CashDrawerConfig {
+  port: string;
+  usb_id: string;
+}
+
 export interface AgentConfig {
   /** wss://api.host/ws/pax-agent */
   wss_url: string;
@@ -43,6 +48,7 @@ export interface AgentConfig {
   agent_id: string;
   /** one or more PAX A920 devices on the LAN */
   devices: DeviceEntry[];
+  cash_drawer?: CashDrawerConfig;
   /** local health endpoint port (127.0.0.1) */
   health_port?: number;
   /** override location of agent log file */

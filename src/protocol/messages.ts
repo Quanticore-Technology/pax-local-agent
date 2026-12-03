@@ -19,6 +19,7 @@ export type PaxCommand =
   | 'pax.cancel'
   /** Print text on the terminal's printer (e.g. a cash receipt). Old agents answer PROTOCOL_ERROR. */
   | 'pax.print'
+  | 'drawer.open'
   /** Not a terminal command: rewrites the agent's terminal addresses. Old agents answer PROTOCOL_ERROR. */
   | 'config.set_devices';
 
@@ -93,6 +94,14 @@ export interface SetDevicesResult {
   devices: DeviceAddress[];
 }
 
+export interface CashDrawerPayload {
+  expires_at: number;
+}
+
+export interface CashDrawerResult {
+  sent: boolean;
+}
+
 export type CommandPayload =
   | SalePayload
   | VoidPayload
@@ -102,7 +111,8 @@ export type CommandPayload =
   | PingPayload
   | CancelPayload
   | PrintPayload
-  | SetDevicesPayload;
+  | SetDevicesPayload
+  | CashDrawerPayload;
 
 /** Sanitized fields the agent extracts from POSLink responses (no PAN/CVV). */
 export interface PaxResult {
@@ -125,7 +135,7 @@ export interface PaxResult {
 }
 
 /** What a successful response carries: PaxResult for pax.* commands, SetDevicesResult for config.set_devices. */
-export type CommandResult = PaxResult | SetDevicesResult;
+export type CommandResult = PaxResult | SetDevicesResult | CashDrawerResult;
 
 export interface RequestMessage {
   type: 'request';

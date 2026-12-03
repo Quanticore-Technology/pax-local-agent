@@ -3,6 +3,8 @@ import { getLogger } from './logger';
 import type { AgentConfig, DeviceEntry } from './config';
 import { CommandError } from './command-error';
 import {
+  CashDrawerPayload,
+  CommandResult,
   CommandDiagnostics,
   ERROR_CODES,
   PaxResult,
@@ -12,7 +14,6 @@ import {
   PrintPayload,
   SalePayload,
   SetDevicesPayload,
-  SetDevicesResult,
 } from './protocol/messages';
 import { SUCCESS_CODE } from './poslink-protocol';
 import { isBusy, runExclusive } from './terminal-queue';
@@ -25,6 +26,7 @@ import { handleBatchClose } from './commands/batch-close';
 import { handlePing } from './commands/ping';
 import { handleCancel } from './commands/cancel';
 import { handleSetDevices } from './commands/set-devices';
+import { sendCashDrawerPulse } from './cash-drawer';
 import { buildLines, printData, printReceipt } from './commands/print-receipt';
 import type { TransportError } from './pax-client';
 
@@ -181,7 +183,11 @@ async function runCommand(
   msg: RequestMessage,
   ctx: DispatchContext,
   diagnostics: Partial<CommandDiagnostics>,
-): Promise<PaxResult | SetDevicesResult> {
+): Promise<CommandResult> {
+  if (msg.command === 'drawer.open') {
+    await sendCashDrawerPulse(config.cash_drawer, (msg.payload as CashDrawerPayload)?.expires_at);
+    return { sent: true };
+  }
   if (msg.command === 'config.set_devices') {
     return handleSetDevices(config, ctx.configPath, msg.payload as SetDevicesPayload);
   }
