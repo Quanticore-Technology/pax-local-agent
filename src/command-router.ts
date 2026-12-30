@@ -150,6 +150,7 @@ async function execute(
 ): Promise<ResponseMessage> {
   const startedAt = Date.now();
   const diagnostics: Partial<CommandDiagnostics> = {};
+  const trackDiagnostics = msg.command === 'pax.batch_close' || msg.command === 'pax.ping';
   try {
     const result = await runCommand(config, msg, ctx, diagnostics);
     logger.info(
@@ -157,23 +158,25 @@ async function execute(
       'command success',
     );
     return { type: 'response', id: msg.id, success: true, result,
-      ...(msg.command === 'pax.batch_close' ? { diagnostics: { elapsed_ms: Date.now() - startedAt, ...diagnostics } } : {}) };
+      ...(trackDiagnostics ? { diagnostics: { elapsed_ms: Date.now() - startedAt, ...diagnostics } } : {}) };
   } catch (err) {
     const code = err instanceof CommandError ? err.code : pickErrorCode(err, msg.command);
-    const message = (err as Error).message || 'agent command failed';
-    logger.warn({ id: msg.id, command: msg.command, code, message }, 'command failed');
+    const transportError = err as TransportError;
+    const message = transportError.message || 'agent command failed';
+    const failedDiagnostics = trackDiagnostics ? {
+      elapsed_ms: Date.now() - startedAt,
+      ...diagnostics,
+      ...transportError.diagnostics,
+      ...(transportError.code !== undefined ? { transport_code: transportError.code } : {}),
+      ...(transportError.requestSent !== undefined ? { request_sent: transportError.requestSent } : {}),
+    } : undefined;
+    logger.warn({ id: msg.id, command: msg.command, code, message, diagnostics: failedDiagnostics }, 'command failed');
     return {
       type: 'response',
       id: msg.id,
       success: false,
       error: { code, message },
-      ...(msg.command === 'pax.batch_close' ? { diagnostics: {
-        elapsed_ms: Date.now() - startedAt,
-        ...diagnostics,
-        ...(err as TransportError).diagnostics,
-        ...((err as TransportError).code !== undefined ? { transport_code: (err as TransportError).code } : {}),
-        ...((err as TransportError).requestSent !== undefined ? { request_sent: (err as TransportError).requestSent } : {}),
-      } } : {}),
+      ...(failedDiagnostics ? { diagnostics: failedDiagnostics } : {}),
     };
   }
 }
@@ -217,7 +220,7 @@ async function runCommand(
       if (isBusy(device.device_id)) {
         throw new CommandError(ERROR_CODES.DEVICE_BUSY, 'Terminal is busy with another command');
       }
-      return queued((d) => handlePing(d));
+      return queued((d) => handlePing(d, diagnostics));
     case 'pax.cancel': {
       // Secondary port, so it must NOT wait behind the sale it is cancelling.
       // But with two cashiers on one terminal, an abort meant for a sale that

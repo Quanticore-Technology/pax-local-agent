@@ -197,6 +197,7 @@ export interface HeartbeatMessage {
 /** What the agent last saw of one terminal. */
 export interface TerminalStatus extends DeviceAddress {
   diagnostics?: CommandDiagnostics;
+  probe_code?: 'TERMINAL_WRONG_DEVICE';
   reachable: boolean;
   serial?: string;
   model?: string;

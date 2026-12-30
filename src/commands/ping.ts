@@ -1,11 +1,9 @@
 import { sendCommand } from '../pax-client';
 import { COMMAND, subField } from '../poslink-protocol';
 import type { DeviceEntry } from '../config';
-import type { PaxResult } from '../protocol/messages';
+import type { CommandDiagnostics, PaxResult } from '../protocol/messages';
 
-// Backend governs the overall ping budget at 5s (TIMEOUT_PING_MS in
-// pax-adapter.service.ts). This is a safety net sized so we don't abort while
-// the terminal is waking from sleep or switching Wi-Fi.
+// The manual test waits for this timeout so it can report where the probe failed.
 const TIMEOUT_MS = 9_000;
 
 /**
@@ -28,8 +26,8 @@ export interface TerminalIdentity {
 }
 
 /** Send A00 to an address and read who answered. Rejects when nothing answers. */
-export async function initialize(ip: string, port: number, timeoutMs: number): Promise<TerminalIdentity> {
-  const parsed = await sendCommand({ ip, port, timeoutMs }, COMMAND.INITIALIZE);
+export async function initialize(ip: string, port: number, timeoutMs: number, diagnostics?: Partial<CommandDiagnostics>): Promise<TerminalIdentity> {
+  const parsed = await sendCommand({ ip, port, timeoutMs, diagnostics }, COMMAND.INITIALIZE);
   return {
     resultCode: subField(parsed, INIT_RESPONSE_CODE, 0),
     resultText: subField(parsed, INIT_RESPONSE_MESSAGE, 0),
@@ -38,13 +36,14 @@ export async function initialize(ip: string, port: number, timeoutMs: number): P
   };
 }
 
-export async function handlePing(device: DeviceEntry): Promise<PaxResult> {
-  const { resultCode, resultText, serial, model } = await initialize(device.ip, device.port, TIMEOUT_MS);
+export async function handlePing(device: DeviceEntry, diagnostics?: Partial<CommandDiagnostics>): Promise<PaxResult> {
+  const { resultCode, resultText, serial, model } = await initialize(device.ip, device.port, TIMEOUT_MS, diagnostics);
+  const differentDevice = device.serial && serial && device.serial !== serial;
 
   return {
     // A reply without a response code is not a success.
-    result_code: resultCode || 'NO_RESPONSE_CODE',
-    result_text: resultText,
+    result_code: differentDevice ? 'TERMINAL_WRONG_DEVICE' : resultCode || 'NO_RESPONSE_CODE',
+    result_text: differentDevice ? 'A different terminal answered at this address' : resultText,
     ref_num: '',
     auth_code: '',
     card_type: '',

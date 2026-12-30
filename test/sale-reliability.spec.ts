@@ -67,6 +67,20 @@ describe('terminal queue', () => {
 });
 
 describe('ping and the background check', () => {
+  it('includes TCP and HTTP timing when the terminal returns an invalid reply', async () => {
+    const mock = await startPoslinkMock({ override: { A00: Buffer.from('malformed') } });
+    try {
+      const config = configFor(mock, 'invalid-response');
+      const result = await dispatch(config, {
+        type: 'request', id: 'probe-invalid', command: 'pax.ping', payload: { device_id: 'invalid-response' },
+      });
+      expect(result).toMatchObject({
+        success: false, error: { code: 'POSLINK_ERROR' },
+        diagnostics: { request_sent: true, connect_ms: expect.any(Number), response_ms: expect.any(Number) },
+      });
+    } finally { await mock.close(); }
+  });
+
   it('waits for a background check instead of answering DEVICE_BUSY', async () => {
     const mock = await startPoslinkMock();
     const config = configFor(mock, 'bg1');
