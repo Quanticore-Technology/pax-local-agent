@@ -14,7 +14,7 @@ import type { TransportError } from './pax-client';
 import { initialize } from './commands/ping';
 import { discoverTerminal, FoundTerminal, subnetHosts } from './terminal-discovery';
 import { anyBusy, runIfIdle } from './terminal-queue';
-import type { TerminalStatus, TerminalStatusMessage } from './protocol/messages';
+import type { CommandDiagnostics, TerminalStatus, TerminalStatusMessage } from './protocol/messages';
 
 const logger = getLogger();
 
@@ -88,12 +88,15 @@ export function startTerminalMonitor(opts: TerminalMonitorOptions): TerminalMoni
 
     let ok = false;
     const startedAt = Date.now();
+    const diagnostics: Partial<CommandDiagnostics> = {};
     try {
-      const id = await initialize(device.ip, device.port, CHECK_TIMEOUT_MS);
+      const id = await initialize(device.ip, device.port, CHECK_TIMEOUT_MS, diagnostics);
       if (device.serial && id.serial && id.serial !== device.serial) {
         // Another terminal took this IP (DHCP). Sales must not go to it
         // silently: report unreachable and let discovery find ours.
         logger.warn({ deviceId, ip: device.ip, expected: device.serial, got: id.serial }, 'a different terminal answers at this IP');
+        status.probe_code = 'TERMINAL_WRONG_DEVICE';
+        status.diagnostics = { elapsed_ms: Date.now() - startedAt, ...diagnostics };
       } else {
         ok = true;
         Object.assign(status, { reachable: true, serial: id.serial || undefined, model: id.model || undefined });
@@ -106,9 +109,10 @@ export function startTerminalMonitor(opts: TerminalMonitorOptions): TerminalMoni
       const err = error as TransportError;
       status.diagnostics = {
         elapsed_ms: Date.now() - startedAt,
+        ...diagnostics,
         ...err.diagnostics,
-        transport_code: err.code,
-        request_sent: err.requestSent,
+        ...(err.code !== undefined ? { transport_code: err.code } : {}),
+        ...(err.requestSent !== undefined ? { request_sent: err.requestSent } : {}),
       };
     }
     if (ok) {
