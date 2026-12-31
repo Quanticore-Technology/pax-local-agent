@@ -11,7 +11,7 @@ import { writeConfig } from './config';
 import type { AgentConfig, DeviceEntry } from './config';
 import { getLogger } from './logger';
 import type { TransportError } from './pax-client';
-import { initialize } from './commands/ping';
+import { initialize, probeFailure } from './commands/ping';
 import { discoverTerminal, FoundTerminal, subnetHosts } from './terminal-discovery';
 import { anyBusy, runIfIdle } from './terminal-queue';
 import type { CommandDiagnostics, TerminalStatus, TerminalStatusMessage } from './protocol/messages';
@@ -75,6 +75,7 @@ export function startTerminalMonitor(opts: TerminalMonitorOptions): TerminalMoni
     const device = config.devices.find((d) => d.device_id === deviceId);
     if (!device) return false;
     const previous = statuses.get(deviceId);
+    const isCurrent = () => !stopped && config.devices.find(d => d.device_id === deviceId) === device;
     const status: TerminalStatus = {
       device_id: deviceId,
       ip: device.ip,
@@ -84,28 +85,26 @@ export function startTerminalMonitor(opts: TerminalMonitorOptions): TerminalMoni
       // Stays set until the address changes again, so the API can show it.
       discovered: previous?.ip === device.ip ? previous.discovered : undefined,
     };
-    statuses.set(deviceId, status);
-
     let ok = false;
     const startedAt = Date.now();
     const diagnostics: Partial<CommandDiagnostics> = {};
     try {
       const id = await initialize(device.ip, device.port, CHECK_TIMEOUT_MS, diagnostics);
-      if (device.serial && id.serial && id.serial !== device.serial) {
-        // Another terminal took this IP (DHCP). Sales must not go to it
-        // silently: report unreachable and let discovery find ours.
-        logger.warn({ deviceId, ip: device.ip, expected: device.serial, got: id.serial }, 'a different terminal answers at this IP');
-        status.probe_code = 'TERMINAL_WRONG_DEVICE';
+      if (!isCurrent()) return false;
+      const failure = probeFailure(device, id);
+      if (failure) {
+        status.probe_code = failure;
         status.diagnostics = { elapsed_ms: Date.now() - startedAt, ...diagnostics };
       } else {
         ok = true;
-        Object.assign(status, { reachable: true, serial: id.serial || undefined, model: id.model || undefined });
+        Object.assign(status, { reachable: true, probe_verified: true, serial: id.serial, model: id.model || undefined });
         if (id.serial && !device.serial) {
           device.serial = id.serial;
           save();
         }
       }
     } catch (error) {
+      if (!isCurrent()) return false;
       const err = error as TransportError;
       status.diagnostics = {
         elapsed_ms: Date.now() - startedAt,
@@ -115,6 +114,7 @@ export function startTerminalMonitor(opts: TerminalMonitorOptions): TerminalMoni
         ...(err.requestSent !== undefined ? { request_sent: err.requestSent } : {}),
       };
     }
+    statuses.set(deviceId, status);
     if (ok) {
       failures.set(deviceId, 0);
       return false;
@@ -136,7 +136,9 @@ export function startTerminalMonitor(opts: TerminalMonitorOptions): TerminalMoni
     const started = Date.now();
     const found = await discover({ ...device, serial: device.serial }, others).catch(() => null);
     logger.info({ deviceId, found, ms: Date.now() - started }, 'terminal discovery finished');
-    if (!found || found.ip === device.ip || stopped) return;
+    if (!found || found.serial !== device.serial || found.ip === device.ip || stopped ||
+      config.devices.find(d => d.device_id === deviceId) !== device ||
+      config.devices.some(d => d.device_id !== deviceId && d.ip === found.ip)) return;
     logger.warn({ deviceId, from: device.ip, to: found.ip, serial: found.serial }, 'terminal found at a new IP, config updated');
     device.ip = found.ip;
     save();
@@ -146,6 +148,7 @@ export function startTerminalMonitor(opts: TerminalMonitorOptions): TerminalMoni
       ip: found.ip,
       port: device.port,
       reachable: true,
+      probe_verified: true,
       serial: found.serial || undefined,
       model: found.model || undefined,
       checked_at: new Date().toISOString(),
@@ -158,21 +161,15 @@ export function startTerminalMonitor(opts: TerminalMonitorOptions): TerminalMoni
       const job = runIfIdle(device.device_id, () => checkDevice(device.device_id));
       if (job) {
         if (await job) await rediscover(device.device_id);
-      } else if (!statuses.has(device.device_id)) {
-        // Busy before the first check: a command is talking to it right now.
-        statuses.set(device.device_id, {
-          device_id: device.device_id,
-          ip: device.ip,
-          port: device.port,
-          reachable: true,
-          checked_at: new Date().toISOString(),
-        });
       }
     }
     const ids = new Set(config.devices.map((d) => d.device_id));
     for (const id of statuses.keys()) if (!ids.has(id)) statuses.delete(id);
 
-    const devices = config.devices.flatMap((d) => statuses.get(d.device_id) ?? []);
+    const devices = config.devices.map(({ device_id, ip, port }): TerminalStatus => {
+      const status = statuses.get(device_id);
+      return status?.ip === ip && status.port === port ? status : { device_id, ip, port };
+    });
     // checked_at alone is not a change worth a message.
     const json = JSON.stringify(devices.map(({ checked_at, ...rest }) => rest));
     if (stopped) return;

@@ -3,13 +3,13 @@ import { getLogger } from '../logger';
 import { COMMAND, TRANS_TYPE } from '../poslink-protocol';
 import { buildCreditGroups, toInvoiceNumber, toReferenceNumber } from '../poslink-credit-request';
 import type { DeviceEntry } from '../config';
-import type { PaxResult, SalePayload } from '../protocol/messages';
+import type { CommandDiagnostics, PaxResult, SalePayload } from '../protocol/messages';
 
 const logger = getLogger();
 
 const TIMEOUT_MS = 175_000; // backend uses 180s; stay just under so we answer first
 
-export async function handleSale(device: DeviceEntry, payload: SalePayload): Promise<PaxResult> {
+export async function handleSale(device: DeviceEntry, payload: SalePayload, diagnostics?: Partial<CommandDiagnostics>): Promise<PaxResult> {
   // TIPREQ=1 makes the terminal prompt the customer for a tip on its own
   // screen; whatever they enter comes back in the response's TipAmount. We send
   // it explicitly rather than relying on the device's own tip configuration,
@@ -31,9 +31,11 @@ export async function handleSale(device: DeviceEntry, payload: SalePayload): Pro
   );
 
   const parsed = await sendCommand(
-    { ip: device.ip, port: device.port, timeoutMs: TIMEOUT_MS },
+    { ip: device.ip, port: device.port, timeoutMs: TIMEOUT_MS, diagnostics },
     COMMAND.DO_CREDIT,
     groups,
   );
-  return toPaxResult(parsed, payload.amount_cents);
+  const result = toPaxResult(parsed, payload.amount_cents);
+  if (!result.result_code.trim()) throw new Error('PAX sale reply is missing a result code');
+  return result;
 }

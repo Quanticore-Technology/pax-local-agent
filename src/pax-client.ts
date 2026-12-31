@@ -131,6 +131,7 @@ function httpGet(opts: PaxClientOptions, query: string): Promise<Buffer> {
     let sent = false;
     const startedAt = Date.now();
     let connectMs: number | undefined;
+    let requestWrittenMs: number | undefined;
     let responseMs: number | undefined;
 
     const request = http.request(
@@ -153,18 +154,21 @@ function httpGet(opts: PaxClientOptions, query: string): Promise<Buffer> {
         response.on('end', () => {
           if (settled) return;
           settled = true;
-          if (opts.diagnostics) Object.assign(opts.diagnostics, { connect_ms: connectMs, response_ms: responseMs, request_sent: sent });
+          if (opts.diagnostics) Object.assign(opts.diagnostics, {
+            connect_ms: connectMs, request_written_ms: requestWrittenMs, response_ms: responseMs, request_sent: sent,
+          });
           resolve(Buffer.concat(chunks));
         });
       },
     );
     request.on('socket', (socket) => socket.once('connect', () => { sent = true; connectMs = Date.now() - startedAt; }));
+    request.once('finish', () => { requestWrittenMs = Date.now() - startedAt; });
 
     const fail = (err: TransportError): void => {
       if (settled) return;
       settled = true;
       err.requestSent = sent;
-      err.diagnostics = { connect_ms: connectMs, response_ms: responseMs };
+      err.diagnostics = { connect_ms: connectMs, request_written_ms: requestWrittenMs, response_ms: responseMs };
       request.destroy();
       reject(err);
     };

@@ -106,6 +106,9 @@ describe('sale idempotency and journal', () => {
       dispatch(config, { ...sale('dup', 'i1'), id: 'retry' }),
     ]);
     expect(first.success && second.success).toBe(true);
+    expect(first.diagnostics).toMatchObject({
+      connect_ms: expect.any(Number), request_written_ms: expect.any(Number), response_ms: expect.any(Number),
+    });
     expect(mock.received.filter((r) => r.command === COMMAND.DO_CREDIT)).toHaveLength(1);
   });
 
@@ -118,7 +121,8 @@ describe('sale idempotency and journal', () => {
     // A fresh journal instance reads the file, as a restarted agent would.
     const journal = new SaleJournal(join(dir, 'sale-journal.json'));
     const again = await dispatch(config, { ...sale('once', 'i2'), id: 'later' }, { journal });
-    expect(again).toEqual({ ...first, id: 'later' });
+    expect(again).toMatchObject({ id: 'later', success: true, result: (first as { result: PaxResult }).result });
+    expect(again.diagnostics?.request_written_ms).toBeUndefined();
     expect(mock.received.filter((r) => r.command === COMMAND.DO_CREDIT)).toHaveLength(1);
 
     const file = join(dir, 'sale-journal.json');
@@ -136,6 +140,24 @@ describe('sale idempotency and journal', () => {
     await dispatch(config, sale('dec', 'i3'), { journal });
     await dispatch(config, { ...sale('dec', 'i3'), id: 'dec2' }, { journal });
     expect(mock.received.filter((r) => r.command === COMMAND.DO_CREDIT)).toHaveLength(2);
+  });
+
+  it.each([
+    Buffer.from('unreadable'),
+    buildMockResponse(['0', COMMAND.DO_CREDIT, PROTOCOL_VERSION, '']),
+  ])('records an unreadable sale reply as unknown after sending one sale (%s)', async (reply) => {
+    await mock.close();
+    mock = await startPoslinkMock({ override: { T00: reply } });
+    const response = await dispatch(configFor(mock, 'unreadable-sale'), sale('malformed', 'unreadable-sale'));
+    expect(response).toMatchObject({
+      success: false,
+      error: { code: 'TERMINAL_NO_RESPONSE' },
+      diagnostics: {
+        request_sent: true, connect_ms: expect.any(Number), request_written_ms: expect.any(Number),
+        response_ms: expect.any(Number),
+      },
+    });
+    expect(mock.received.map(r => r.command)).toEqual([COMMAND.DO_CREDIT]);
   });
 
   it('replays until acked, then stops; prunes after 7 days', () => {
