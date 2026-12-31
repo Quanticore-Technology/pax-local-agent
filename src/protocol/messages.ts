@@ -147,6 +147,7 @@ export interface RequestMessage {
 export interface CommandDiagnostics {
   elapsed_ms: number;
   connect_ms?: number;
+  request_written_ms?: number;
   response_ms?: number;
   transport_code?: string;
   request_sent?: boolean;
@@ -197,12 +198,13 @@ export interface HeartbeatMessage {
 /** What the agent last saw of one terminal. */
 export interface TerminalStatus extends DeviceAddress {
   diagnostics?: CommandDiagnostics;
-  probe_code?: 'TERMINAL_WRONG_DEVICE';
-  reachable: boolean;
+  probe_code?: 'TERMINAL_WRONG_DEVICE' | 'TERMINAL_INVALID_RESPONSE' | 'TERMINAL_REJECTED_PROBE';
+  probe_verified?: boolean;
+  reachable?: boolean;
   serial?: string;
   model?: string;
   /** ISO timestamp of the check. */
-  checked_at: string;
+  checked_at?: string;
   /** True when the agent found the terminal at a new IP by itself. */
   discovered?: boolean;
 }

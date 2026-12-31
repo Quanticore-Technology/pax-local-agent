@@ -1,5 +1,5 @@
 import { sendCommand } from '../pax-client';
-import { COMMAND, subField } from '../poslink-protocol';
+import { COMMAND, SUCCESS_CODE, subField } from '../poslink-protocol';
 import type { DeviceEntry } from '../config';
 import type { CommandDiagnostics, PaxResult } from '../protocol/messages';
 
@@ -25,25 +25,32 @@ export interface TerminalIdentity {
   model: string;
 }
 
+export function probeFailure(device: DeviceEntry, id: TerminalIdentity): 'TERMINAL_WRONG_DEVICE' | 'TERMINAL_INVALID_RESPONSE' | 'TERMINAL_REJECTED_PROBE' | undefined {
+  if (device.serial && id.serial && device.serial !== id.serial) return 'TERMINAL_WRONG_DEVICE';
+  if (!id.resultCode || (id.resultCode === SUCCESS_CODE && !id.serial)) return 'TERMINAL_INVALID_RESPONSE';
+  if (id.resultCode !== SUCCESS_CODE) return 'TERMINAL_REJECTED_PROBE';
+}
+
 /** Send A00 to an address and read who answered. Rejects when nothing answers. */
 export async function initialize(ip: string, port: number, timeoutMs: number, diagnostics?: Partial<CommandDiagnostics>): Promise<TerminalIdentity> {
   const parsed = await sendCommand({ ip, port, timeoutMs, diagnostics }, COMMAND.INITIALIZE);
   return {
     resultCode: subField(parsed, INIT_RESPONSE_CODE, 0),
     resultText: subField(parsed, INIT_RESPONSE_MESSAGE, 0),
-    serial: subField(parsed, INIT_SERIAL_NUMBER, 0),
+    serial: subField(parsed, INIT_SERIAL_NUMBER, 0).trim(),
     model: subField(parsed, INIT_MODEL_NAME, 0),
   };
 }
 
 export async function handlePing(device: DeviceEntry, diagnostics?: Partial<CommandDiagnostics>): Promise<PaxResult> {
-  const { resultCode, resultText, serial, model } = await initialize(device.ip, device.port, TIMEOUT_MS, diagnostics);
-  const differentDevice = device.serial && serial && device.serial !== serial;
+  const identity = await initialize(device.ip, device.port, TIMEOUT_MS, diagnostics);
+  const { resultCode, resultText, serial, model } = identity;
+  const failure = probeFailure(device, identity);
 
   return {
     // A reply without a response code is not a success.
-    result_code: differentDevice ? 'TERMINAL_WRONG_DEVICE' : resultCode || 'NO_RESPONSE_CODE',
-    result_text: differentDevice ? 'A different terminal answered at this address' : resultText,
+    result_code: failure === 'TERMINAL_REJECTED_PROBE' ? resultCode : failure ?? resultCode,
+    result_text: failure === 'TERMINAL_WRONG_DEVICE' ? 'A different terminal answered at this address' : resultText,
     ref_num: '',
     auth_code: '',
     card_type: '',

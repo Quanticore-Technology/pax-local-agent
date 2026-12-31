@@ -13,7 +13,8 @@ import { discoverTerminal, subnetHosts } from '../src/terminal-discovery';
 import { runExclusive } from '../src/terminal-queue';
 import { startWsClient } from '../src/ws-client';
 import { TerminalStatusMessage } from '../src/protocol/messages';
-import { PoslinkMockHandle, startPoslinkMock } from './poslink-mock-server';
+import { COMMAND, PROTOCOL_VERSION } from '../src/poslink-protocol';
+import { PoslinkMockHandle, buildMockResponse, startPoslinkMock } from './poslink-mock-server';
 
 const tmp = (): string => mkdtempSync(join(tmpdir(), 'pax-monitor-'));
 
@@ -49,7 +50,7 @@ describe('terminal monitor', () => {
     monitor.stop();
 
     expect(sent).toHaveLength(1);
-    expect(sent[0].devices[0]).toMatchObject({ device_id: 'm1', reachable: true, serial: 'SN-A920-1', model: 'A920' });
+    expect(sent[0].devices[0]).toMatchObject({ device_id: 'm1', reachable: true, probe_verified: true, serial: 'SN-A920-1', model: 'A920' });
     expect(JSON.parse(readFileSync(configPath, 'utf8')).devices[0].serial).toBe('SN-A920-1');
   });
 
@@ -58,12 +59,35 @@ describe('terminal monitor', () => {
     const before = mock.received.length;
     let release!: () => void;
     const busy = runExclusive('m2', () => new Promise<void>((r) => (release = r)));
-    const monitor = startTerminalMonitor({ config, send: () => undefined });
+    const sent: TerminalStatusMessage[] = [];
+    const monitor = startTerminalMonitor({ config, send: (m) => sent.push(m) });
     await monitor.checkNow(true);
     monitor.stop();
     release();
     await busy;
     expect(mock.received.length).toBe(before);
+    expect(sent[0].devices).toEqual([{ device_id: 'm2', ip: '127.0.0.1', port: mock.port }]);
+  });
+
+  it.each([
+    ['100002', 'SN-TEST', 'TERMINAL_REJECTED_PROBE'],
+    ['000000', ' ', 'TERMINAL_INVALID_RESPONSE'],
+  ])('does not learn a serial or verify an invalid A00 (%s/%s)', async (code, serial, failure) => {
+    const mock = await startPoslinkMock({
+      override: { A00: buildMockResponse(['0', COMMAND.INITIALIZE, PROTOCOL_VERSION, code, '', serial, 'A920']) },
+    });
+    const config = baseConfig([{ device_id: 'invalid-a00', ip: '127.0.0.1', port: mock.port }]);
+    const sent: TerminalStatusMessage[] = [];
+    const monitor = startTerminalMonitor({ config, send: (m) => sent.push(m) });
+    try {
+      await monitor.checkNow(true);
+      expect(sent[0].devices[0]).toMatchObject({ reachable: false, probe_code: failure });
+      expect(sent[0].devices[0].probe_verified).toBeUndefined();
+      expect(config.devices[0].serial).toBeUndefined();
+    } finally {
+      monitor.stop();
+      await mock.close();
+    }
   });
 
   it('after two failed checks finds the terminal at its new IP and saves it', async () => {
@@ -120,7 +144,7 @@ describe('terminal monitor safety', () => {
     await monitor.checkNow();
     monitor.stop();
     await mock.close();
-    expect(sent[0].devices[0].reachable).toBe(false);
+    expect(sent[0].devices[0]).toMatchObject({ reachable: false, probe_code: 'TERMINAL_WRONG_DEVICE' });
     expect(config.devices[0].serial).toBe('SN-OURS');
     expect(discover).toHaveBeenCalledWith(expect.objectContaining({ serial: 'SN-OURS' }), []);
   });

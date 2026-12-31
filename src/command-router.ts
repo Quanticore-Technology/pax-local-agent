@@ -150,7 +150,7 @@ async function execute(
 ): Promise<ResponseMessage> {
   const startedAt = Date.now();
   const diagnostics: Partial<CommandDiagnostics> = {};
-  const trackDiagnostics = msg.command === 'pax.batch_close' || msg.command === 'pax.ping';
+  const trackDiagnostics = msg.command === 'pax.batch_close' || msg.command === 'pax.ping' || msg.command === 'pax.sale';
   try {
     const result = await runCommand(config, msg, ctx, diagnostics);
     logger.info(
@@ -160,7 +160,9 @@ async function execute(
     return { type: 'response', id: msg.id, success: true, result,
       ...(trackDiagnostics ? { diagnostics: { elapsed_ms: Date.now() - startedAt, ...diagnostics } } : {}) };
   } catch (err) {
-    const code = err instanceof CommandError ? err.code : pickErrorCode(err, msg.command);
+    const code = msg.command === 'pax.sale' && diagnostics.request_sent === true
+      ? ERROR_CODES.TERMINAL_NO_RESPONSE
+      : err instanceof CommandError ? err.code : pickErrorCode(err, msg.command);
     const transportError = err as TransportError;
     const message = transportError.message || 'agent command failed';
     const failedDiagnostics = trackDiagnostics ? {
@@ -204,7 +206,7 @@ async function runCommand(
 
   switch (msg.command) {
     case 'pax.sale':
-      return runSale(config, device.device_id, msg, ctx);
+      return runSale(config, device.device_id, msg, ctx, diagnostics);
     case 'pax.void':
       return queued((d) => handleVoid(d, msg.payload as any, msg.id));
     case 'pax.refund':
@@ -215,8 +217,7 @@ async function runCommand(
       return queued((d) => handleBatchClose(d, msg.payload as any, diagnostics));
     case 'pax.ping':
       // The API gives ping 5s; waiting behind a 3-minute sale would only time
-      // out. A running command already proves the terminal is there. (Only a
-      // background check holding the lane is waited for: it is one quick A00.)
+      // out. A background check holding the lane is one quick A00.
       if (isBusy(device.device_id)) {
         throw new CommandError(ERROR_CODES.DEVICE_BUSY, 'Terminal is busy with another command');
       }
@@ -281,6 +282,7 @@ function runSale(
   deviceId: string,
   msg: RequestMessage,
   ctx: DispatchContext,
+  diagnostics: Partial<CommandDiagnostics>,
 ): Promise<PaxResult> {
   const payload = msg.payload as SalePayload;
   const key = payload.external_id;
@@ -307,7 +309,7 @@ function runSale(
   const receivedAt = Date.now();
   const run = runExclusive(deviceId, async () => {
     const device = resolveDevice(config, deviceId);
-    const result = await handleSale(device, payload);
+    const result = await handleSale(device, payload, diagnostics);
     // Journal before anything else can fail or the socket can drop.
     if (key) ctx.journal?.record(key, msg.id, result);
 
